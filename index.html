@@ -108,19 +108,22 @@ function load(){
   if(!AC){ fail('Questo browser non riproduce l\'audio della prova.'); return; }
   ctx=new AC({latencyHint:'playback'});
   function get(f,n){
-    return fetch('stems/'+f+'.mp4'+(n?'?r='+n:''),n?{cache:'reload'}:undefined)
+    return fetch('stems/'+f+'.mp4?v=10'+(n?'&r='+n+'-'+Date.now():''),n?{cache:'reload'}:undefined)
       .then(function(r){ if(!r.ok) throw new Error('risposta '+r.status); return r.arrayBuffer(); })
       .catch(function(e){ if(n>=2) throw new Error(f+'.mp4: '+(e&&e.message||e)); return new Promise(function(ok){ setTimeout(ok,700*(n+1)); }).then(function(){ return get(f,n+1); }); });
   }
-  var chain=Promise.resolve();
-  list.forEach(function(f){
-    chain=chain.then(function(){ return get(f,0); })
-      .then(function(ab){ return new Promise(function(ok,ko){ ctx.decodeAudioData(ab,ok,function(e){ ko(new Error(f+'.mp4: non si decodifica')); }); }); })
+  function one(f){
+    return get(f,0).then(function(ab){ return new Promise(function(ok,ko){ ctx.decodeAudioData(ab,ok,function(){ ko(new Error(f+'.mp4: non si decodifica')); }); }); })
       .then(function(b){ bufs[f]=b; done++; barI.style.width=Math.min(100,100*done/FIRST)+'%'; if(done===FIRST){ go.disabled=false; go.textContent='Entra'; document.getElementById('bar').style.opacity=0; go.focus(); } if(started) arrived(f); loadNote(); });
-  });
-  return chain.catch(function(e){ if(started){ more.textContent='alcuni suoni non sono arrivati'; return; } fail('Non riesco a caricare i suoni ('+(e&&e.message||e)+').'); });
+  }
+  /* prima la nota d'inizio, da sola; poi il resto a tre alla volta. Un file che non arriva non ferma gli altri: lo si riprova alla fine */
+  var queue=list.slice(1), missing=[], round=0;
+  function worker(){ var f=queue.shift(); if(!f) return Promise.resolve(); return one(f).catch(function(){ missing.push(f); loadNote(); }).then(worker); }
+  function rest(){ return Promise.all([worker(),worker(),worker()]).then(function(){ if(!missing.length||round>=6) return; round++; queue=missing; missing=[]; return new Promise(function(ok){ setTimeout(ok,3000); }).then(rest); }); }
+  load.missing=function(){ return missing.length+queue.length; };
+  return one(list[0]).then(rest,function(e){ fail('Non riesco a caricare i suoni ('+(e&&e.message||e)+'). Ricarica la pagina.'); }).then(function(){ if(missing.length) more.textContent='non sono arrivati '+missing.length+' suoni: ricarica la pagina'; });
 }
-function loadNote(){ if(done>=list.length){ more.style.opacity=0; } else if(started){ more.textContent='arrivano altri suoni, '+done+' di '+list.length; more.style.opacity=1; } }
+function loadNote(){ if(done>=list.length){ more.style.opacity=0; } else if(started){ more.textContent='arrivano i suoni: '+done+' di '+list.length; more.style.opacity=1; } }
 function fail(m){ errEl.textContent=m; errEl.style.display='block'; go.textContent='Errore'; }
 function impulse(sec,decay){
   var n=Math.floor(ctx.sampleRate*sec), b=ctx.createBuffer(2,n,ctx.sampleRate), c, i, r=rnd(11);
