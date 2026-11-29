@@ -23,6 +23,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 #hint{position:fixed;left:0;right:0;bottom:calc(26px + env(safe-area-inset-bottom));text-align:center;font-size:11.5px;letter-spacing:.2em;text-transform:lowercase;color:rgba(var(--ink),.6);pointer-events:none;opacity:0;transition:opacity 1.6s;z-index:3}
 #hint.on{opacity:1}
 #near{position:fixed;left:0;right:0;top:calc(22px + env(safe-area-inset-top));text-align:center;font-size:11px;letter-spacing:.24em;text-transform:lowercase;color:rgba(var(--ink),.5);pointer-events:none;z-index:3;transition:opacity .9s;opacity:0}
+#more{position:fixed;left:0;right:0;bottom:calc(8px + env(safe-area-inset-bottom));text-align:center;font-size:10px;letter-spacing:.18em;text-transform:lowercase;color:rgba(var(--ink),.38);pointer-events:none;z-index:3;opacity:0;transition:opacity 1.2s}
 #err{color:#e0a090;font-size:12px;max-width:280px;display:none}
 </style>
 </head>
@@ -30,6 +31,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 <canvas id="c" aria-label="Pianta del giardino: tocca un punto per camminare fin lì"></canvas>
 <div id="near" aria-live="polite"></div>
 <div id="hint">tocca dove vuoi andare</div>
+<div id="more" aria-live="polite"></div>
 <div id="gate">
   <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 28v-4a16 16 0 0 1 32 0v4"/><rect x="6" y="27" width="7" height="12" rx="3.5"/><rect x="35" y="27" width="7" height="12" rx="3.5"/></svg>
   <h1>andata</h1>
@@ -65,9 +67,9 @@ var FAR=46;                         /* oltre questa distanza resta solo un'eco *
 var FLOOR=0.035;
 
 var cv=document.getElementById('c'), g=cv.getContext('2d'), DPR=1, W=0, H=0, S=1, OX=0, OY=0;
-var gate=document.getElementById('gate'), go=document.getElementById('go'), barI=document.querySelector('#bar i'), hint=document.getElementById('hint'), near=document.getElementById('near'), errEl=document.getElementById('err');
+var gate=document.getElementById('gate'), go=document.getElementById('go'), barI=document.querySelector('#bar i'), hint=document.getElementById('hint'), near=document.getElementById('near'), errEl=document.getElementById('err'), more=document.getElementById('more');
 var me={x:START.x,y:START.y}, tgt=null, held=false, moved=0, TAU=Math.PI*2;
-var ctx=null, bufs={}, started=false, t0=0;
+var ctx=null, bufs={}, started=false, t0=0, list=[], done=0, FIRST=3;
 
 function ss(a,b,x){ x=Math.max(0,Math.min(1,(x-a)/(b-a))); return x*x*(3-2*x); }
 function rnd(seed){ var s=seed; return function(){ s=(s*16807)%2147483647; return (s-1)/2147483646; }; }
@@ -128,7 +130,7 @@ function drawGarden(t){
 
 /* ---------- audio ---------- */
 function load(){
-  var list=SRC.map(function(s){return s.f;}).concat([BED.f]), done=0;
+  list=[BED.f].concat(SRC.map(function(s){return s.f;}));
   var AC=window.AudioContext||window.webkitAudioContext;
   if(!AC){ fail('Questo browser non riproduce l\'audio della prova.'); return; }
   ctx=new AC({latencyHint:'playback'});
@@ -142,11 +144,11 @@ function load(){
   list.forEach(function(f){
     chain=chain.then(function(){ return get(f,0); })
       .then(function(ab){ return new Promise(function(ok,ko){ ctx.decodeAudioData(ab,ok,function(e){ ko(new Error(f+'.mp4: non si decodifica')); }); }); })
-      .then(function(b){ bufs[f]=b; done++; barI.style.width=(100*done/list.length)+'%'; });
+      .then(function(b){ bufs[f]=b; done++; barI.style.width=Math.min(100,100*done/FIRST)+'%'; if(done===FIRST){ go.disabled=false; go.textContent='entra'; } if(started) SRC.forEach(function(s){ if(s.f===f) attach(s); }); loadNote(); });
   });
-  return chain.then(function(){ go.disabled=false; go.textContent='entra'; })
-    .catch(function(e){ fail('Non riesco a caricare i suoni ('+(e&&e.message||e)+').'); });
+  return chain.catch(function(e){ if(started){ more.textContent='alcuni suoni non sono arrivati'; return; } fail('Non riesco a caricare i suoni ('+(e&&e.message||e)+').'); });
 }
+function loadNote(){ if(done>=list.length){ more.style.opacity=0; } else if(started){ more.textContent='arrivano altri suoni \u00b7 '+(done-1)+' di '+SRC.length; more.style.opacity=1; } }
 function fail(m){ errEl.textContent=m; errEl.style.display='block'; go.textContent='errore'; }
 
 function impulse(sec,decay){
@@ -163,22 +165,26 @@ function start(){
   verb=ctx.createConvolver(); verb.buffer=impulse(3.6,2.6); verbIn=ctx.createGain(); verbIn.gain.value=1;
   var vout=ctx.createGain(); vout.gain.value=0.55; verbIn.connect(verb); verb.connect(vout); vout.connect(master);
   t0=ctx.currentTime+0.15;
-  SRC.forEach(function(s){
-    var n=ctx.createBufferSource(); n.buffer=bufs[s.f]; n.loop=true; n.loopStart=PRE; n.loopEnd=PRE+FULL;
-    s.lp=ctx.createBiquadFilter(); s.lp.type='lowpass'; s.lp.Q.value=0.5; s.lp.frequency.value=900;
-    s.g=ctx.createGain(); s.g.gain.value=0; s.pan=ctx.createStereoPanner?ctx.createStereoPanner():null; s.send=ctx.createGain(); s.send.gain.value=0;
-    s.an=ctx.createAnalyser(); s.an.fftSize=256; s.buf=new Float32Array(256); s.env=0; s.aud=0;
-    n.connect(s.an); n.connect(s.lp); s.lp.connect(s.g);
-    if(s.pan){ s.g.connect(s.pan); s.pan.connect(master); } else s.g.connect(master);
-    s.g.connect(s.send); s.send.connect(verbIn);
-    n.start(t0,PRE);
-  });
+  SRC.forEach(function(s){ if(bufs[s.f]) attach(s); });
   var b=ctx.createBufferSource(); b.buffer=bufs[BED.f]; b.loop=true; b.loopStart=PRE; b.loopEnd=PRE+GIRO;
   var bg=ctx.createGain(); bg.gain.value=BED.v; b.connect(bg); bg.connect(master); bg.connect(verbIn); b.start(t0,PRE);
   master.gain.setTargetAtTime(0.9,ctx.currentTime,1.6);
   mix(true);
 }
 /* quanto si sente ogni sorgente dal punto in cui sei */
+function attach(s){
+  if(s.g) return;
+  var n=ctx.createBufferSource(); n.buffer=bufs[s.f]; n.loop=true; n.loopStart=PRE; n.loopEnd=PRE+FULL;
+  s.lp=ctx.createBiquadFilter(); s.lp.type='lowpass'; s.lp.Q.value=0.5; s.lp.frequency.value=900;
+  var gg=ctx.createGain(); gg.gain.value=0; s.pan=ctx.createStereoPanner?ctx.createStereoPanner():null; s.send=ctx.createGain(); s.send.gain.value=0;
+  s.an=ctx.createAnalyser(); s.an.fftSize=256; s.buf=new Float32Array(256); s.env=0;
+  n.connect(s.an); n.connect(s.lp); s.lp.connect(gg);
+  if(s.pan){ gg.connect(s.pan); s.pan.connect(master); } else gg.connect(master);
+  gg.connect(s.send); s.send.connect(verbIn);
+  /* chi arriva dopo entra nel punto esatto del giro in cui sono gli altri */
+  var t=Math.max(t0,ctx.currentTime+0.12), pos=PRE+((t-t0)%FULL);
+  n.start(t,pos); s.g=gg;
+}
 function hear(s){
   var dx=s.x-me.x, dy=s.y-me.y, d=Math.hypot(dx,dy);
   var k=1-ss(s.r,FAR,d);              /* 1 quando ci sei sopra, 0 quando è lontana */
@@ -187,12 +193,12 @@ function hear(s){
 }
 function mix(now){
   if(!started) return; var tc=now?0.01:0.22, t=ctx.currentTime;
-  SRC.forEach(function(s){ var h=hear(s); s.k=h.k; s.d=h.d;
+  SRC.forEach(function(s){ var h=hear(s); s.k=h.k; s.d=h.d; if(!s.g) return;
     s.g.gain.setTargetAtTime(h.gain,t,tc); s.lp.frequency.setTargetAtTime(Math.min(18000,h.cut),t,tc);
     if(s.pan) s.pan.pan.setTargetAtTime(h.pan,t,tc); s.send.gain.setTargetAtTime(h.send,t,tc);
   });
 }
-window.__sim={SRC:SRC,me:me,hear:hear,mix:mix,state:function(){ return {started:started,t:ctx?ctx.currentTime:0,ctx:ctx?ctx.state:'',gains:SRC.map(function(s){return [s.f,+s.g.gain.value.toFixed(3),+s.env.toFixed(4)];})}; }};
+window.__sim={SRC:SRC,me:me,hear:hear,mix:mix,state:function(){ return {started:started,t:ctx?ctx.currentTime:0,ctx:ctx?ctx.state:'',gains:SRC.map(function(s){return s.g?[s.f,+s.g.gain.value.toFixed(3),+s.env.toFixed(4)]:[s.f,null];})}; }};
 
 /* ---------- movimento ---------- */
 function ptr(e){ var p=toWorld(e.clientX,e.clientY); tgt={x:p.x,y:p.y,born:performance.now()}; }
@@ -219,11 +225,12 @@ function frame(now){
   var best=null;
   SRC.forEach(function(s){
     var lvl=0;
-    if(started){ s.an.getFloatTimeDomainData(s.buf); var a=0; for(i=0;i<256;i++) a+=s.buf[i]*s.buf[i]; a=Math.sqrt(a/256); var e=Math.min(1,a*5.5); s.env+=(e-s.env)*(e>s.env?0.35:0.06); lvl=s.env; s.aud=s.k; if(!best||s.d<best.d) best=s; }
+    if(started && !s.g){ s.k=0; }
+    if(started && s.g){ s.an.getFloatTimeDomainData(s.buf); var a=0; for(i=0;i<256;i++) a+=s.buf[i]*s.buf[i]; a=Math.sqrt(a/256); var e=Math.min(1,a*5.5); s.env+=(e-s.env)*(e>s.env?0.35:0.06); lvl=s.env; if(!best||s.d<best.d) best=s; }
     var k=started?s.k:0, x=X(s.x), y=Y(s.y);
     if(k>0.02){ var gr=g.createRadialGradient(x,y,0,x,y,(s.r+6+10*lvl)*S); gr.addColorStop(0,ink(0.20*k*(0.4+0.6*lvl))); gr.addColorStop(1,ink(0)); g.fillStyle=gr; g.beginPath(); g.arc(x,y,(s.r+6+10*lvl)*S,0,TAU); g.fill(); }
-    g.strokeStyle=ink(0.10+0.55*k); g.lineWidth=1; g.beginPath(); g.arc(x,y,(1.6+5.5*lvl)*S,0,TAU); g.stroke();
-    g.fillStyle=ink(0.28+0.72*k); g.beginPath(); g.arc(x,y,2+1.2*k,0,TAU); g.fill();
+    if(!started||s.g){ g.strokeStyle=ink(0.10+0.55*k); g.lineWidth=1; g.beginPath(); g.arc(x,y,(1.6+5.5*lvl)*S,0,TAU); g.stroke(); }
+    g.fillStyle=ink((started&&!s.g?0.10:0.28)+0.72*k); g.beginPath(); g.arc(x,y,2+1.2*k,0,TAU); g.fill();
   });
 
   /* tu */
@@ -241,7 +248,7 @@ function frame(now){
 go.addEventListener('click',function(){
   if(go.disabled) return;
   var p=ctx.resume?ctx.resume():Promise.resolve();
-  Promise.resolve(p).catch(function(){}).then(function(){ start(); gate.classList.add('off'); setTimeout(function(){ if(moved<1) hint.classList.add('on'); },2600); });
+  Promise.resolve(p).catch(function(){}).then(function(){ start(); loadNote(); gate.classList.add('off'); setTimeout(function(){ if(moved<1) hint.classList.add('on'); },2600); });
 });
 document.addEventListener('visibilitychange',function(){ if(!ctx||!started) return; if(document.hidden) ctx.suspend&&ctx.suspend(); else ctx.resume&&ctx.resume(); });
 window.addEventListener('resize',fit); fit(); requestAnimationFrame(frame); load();
