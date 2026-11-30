@@ -52,14 +52,14 @@ CH=[146.83,220,293.66,369.99,440,587.33,739.99,880,1174.66]          # re maggio
 HOLD=15.0; REL=7.5                                                    # l'accordo resta fino a 15 s, poi una coda lunga
 n=len(t); nz=np.stack([pink(n),pink(n)],1); st=np.zeros((n,2)); tone=np.zeros((n,2)); settle=ss(1.5,5.5,t)
 for k,f in enumerate(CH):
-    w=(2.1 if is3(f,185.0) else 1)/(f/146.83)**0.85                                        # più scuro: gli acuti pesano meno; la terza un po' di più
+    w=(2.1 if is3(f,185.0) else 1)/(f/146.83)**1.05                                        # più scuro: gli acuti pesano meno; la terza un po' di più
     st+=bp(nz,f,30)*(ss(0.3,2.5,t)*(1-ss(2.5,6.5,t)))[:,None]*w*22
     cents=(1 if k%2 else -1)*(14+5*(k%3)); f0=f*2**(cents/1200)                            # leggerissima scordatura all'inizio, che si assesta
     tone+=voice(f0,f,settle,w,ss(1.8,5.0,t)*np.exp(-np.maximum(0,t-HOLD)/REL),np.sin(k*2.1)*0.6,beat=0.18)
 # il fondo: re grave e, sotto, un re ancora più profondo che entra piano
 sub=voice(73.42*2**(-18/1200),73.42,settle,0.9,ss(2.2,6.0,t)*np.exp(-np.maximum(0,t-HOLD)/REL),0,beat=0.1)+voice(36.71,36.71,ZERO,0.75,ss(3.0,8.0,t)*np.exp(-np.maximum(0,t-HOLD)/(REL*0.8)),0,beat=0.06)+voice(110,110,ZERO,0.3,ss(2.5,6.0,t)*np.exp(-np.maximum(0,t-HOLD)/REL),0,beat=0.12)
 # una vena di gong: le sue parziali, senza il colpo, partono a metà strada fra il gong e l'accordo e ci si posano; poi decadono da sole
-gg=gong(73.42,TD,185.0,1.0,settle,sustain=False,rolloff=1.15,start=0.55,beat=0.4)
-mix=st/np.max(np.abs(st))*0.75+tone/np.max(np.abs(tone))+0.5*gg/np.max(np.abs(gg))
-out=reverb(lp(mix,3200),sec=7,wet=0.5,dark=3600); sb=np.vstack([sub,np.zeros((len(out)-len(sub),2))]); out=out/np.max(np.abs(out))+0.42*sb/np.max(np.abs(sb))
+gg=gong(73.42,TD,185.0,1.0,settle,sustain=False,rolloff=1.1,start=0.42,beat=0.45)
+mix=st/np.max(np.abs(st))*0.5+0.55*tone/np.max(np.abs(tone))+1.0*gg/np.max(np.abs(gg))     # più gong, meno voci pure (erano quelle a sembrare un coro)
+out=reverb(lp(mix,2500),sec=7,wet=0.5,dark=2900); sb=np.vstack([sub,np.zeros((len(out)-len(sub),2))]); out=out/np.max(np.abs(out))+0.42*sb/np.max(np.abs(sb))
 finish(out,'apertura-the-big-song')
