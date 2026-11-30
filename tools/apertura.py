@@ -22,7 +22,7 @@ def voice(f0,f1,g,amp,env,pan,beat=0.35,harm=0.0):
 def env(at,hold,rel): 
     e=np.where(t<at,0.5-0.5*np.cos(np.pi*t/at),np.where(t<hold,1.0,np.exp(-(t-hold)/rel))); return e
 def finish(st,name,total=34.0):
-    st=st[:int(SR*total)]; on=int(SR*3.5); st[:on]*=((0.5-0.5*np.cos(np.linspace(0,np.pi,on)))**1.6)[:,None]; fade=int(SR*3.5); st[-fade:]*=(0.5+0.5*np.cos(np.linspace(0,np.pi,fade)))[:,None]
+    st=st[:int(SR*total)]; on=int(SR*5.2); st[:on]*=((0.5-0.5*np.cos(np.linspace(0,np.pi,on)))**1.6)[:,None]; fade=int(SR*3.5); st[-fade:]*=(0.5+0.5*np.cos(np.linspace(0,np.pi,fade)))[:,None]
     st=sosfiltfilt(butter(2,28/(SR/2),btype='high',output='sos'),st,axis=0); st/=np.max(np.abs(st)); st*=0.7
     pcm=(st*32767).astype('<i2'); subprocess.run(['ffmpeg','-v','error','-y','-f','s16le','-ar',str(SR),'-ac','2','-i','-','-c:a','aac','-b:a','192k',name+'.m4a'],input=pcm.tobytes(),check=True)
     e=np.sqrt(np.convolve((st**2).mean(1),np.ones(SR//5)/(SR//5),'same')); pk=e.max()
@@ -50,16 +50,16 @@ def pink(n):
 def bp(x,f,q): w=f/(SR/2); bw=w/q; return sosfilt(butter(2,[max(1e-4,w-bw/2),min(0.99,w+bw/2)],btype='band',output='sos'),x,axis=0)
 CH=[146.83,220,293.66,369.99,440,587.33,739.99,880,1174.66]          # re maggiore, aperto
 HOLD=15.0; REL=7.5                                                    # l'accordo resta fino a 15 s, poi una coda lunga
-n=len(t); nz=np.stack([pink(n),pink(n)],1); st=np.zeros((n,2)); tone=np.zeros((n,2)); settle=ss(1.5,5.5,t)
+n=len(t); nz=np.stack([pink(n),pink(n)],1); st=np.zeros((n,2)); tone=np.zeros((n,2)); settle=ss(2.2,6.4,t)
 for k,f in enumerate(CH):
-    w=(2.1 if is3(f,185.0) else 1)/(f/146.83)**1.05                                        # più scuro: gli acuti pesano meno; la terza un po' di più
-    st+=bp(nz,f,30)*(ss(0.3,2.5,t)*(1-ss(2.5,6.5,t)))[:,None]*w*22
+    w=(2.1 if is3(f,185.0) else 1)/(f/146.83)**0.85                                        # più scuro: gli acuti pesano meno; la terza un po' di più
+    st+=bp(nz,f,30)*(ss(0.5,3.6,t)*(1-ss(3.6,7.5,t)))[:,None]*w*22
     cents=(1 if k%2 else -1)*(14+5*(k%3)); f0=f*2**(cents/1200)                            # leggerissima scordatura all'inizio, che si assesta
-    tone+=voice(f0,f,settle,w,ss(1.8,5.0,t)*np.exp(-np.maximum(0,t-HOLD)/REL),np.sin(k*2.1)*0.6,beat=0.18)
+    tone+=voice(f0,f,settle,w,ss(2.6,6.2,t)*np.exp(-np.maximum(0,t-HOLD)/REL),np.sin(k*2.1)*0.6,beat=0.18)
 # il fondo: re grave e, sotto, un re ancora più profondo che entra piano
 sub=voice(73.42*2**(-18/1200),73.42,settle,0.9,ss(2.2,6.0,t)*np.exp(-np.maximum(0,t-HOLD)/REL),0,beat=0.1)+voice(36.71,36.71,ZERO,0.75,ss(3.0,8.0,t)*np.exp(-np.maximum(0,t-HOLD)/(REL*0.8)),0,beat=0.06)+voice(110,110,ZERO,0.3,ss(2.5,6.0,t)*np.exp(-np.maximum(0,t-HOLD)/REL),0,beat=0.12)
 # una vena di gong: le sue parziali, senza il colpo, partono a metà strada fra il gong e l'accordo e ci si posano; poi decadono da sole
-gg=gong(73.42,TD,185.0,1.0,settle,sustain=False,rolloff=1.1,start=0.42,beat=0.45)
-mix=st/np.max(np.abs(st))*0.5+0.55*tone/np.max(np.abs(tone))+1.0*gg/np.max(np.abs(gg))     # più gong, meno voci pure (erano quelle a sembrare un coro)
-out=reverb(lp(mix,2500),sec=7,wet=0.5,dark=2900); sb=np.vstack([sub,np.zeros((len(out)-len(sub),2))]); out=out/np.max(np.abs(out))+0.42*sb/np.max(np.abs(sb))
+gg=gong(73.42,TD,185.0,1.0,settle,sustain=False,rolloff=1.15,start=0.55,beat=0.4)
+mix=st/np.max(np.abs(st))*0.75+tone/np.max(np.abs(tone))+0.5*gg/np.max(np.abs(gg))
+out=reverb(lp(mix,2750),sec=7,wet=0.5,dark=3150); sb=np.vstack([sub,np.zeros((len(out)-len(sub),2))]); out=out/np.max(np.abs(out))+0.42*sb/np.max(np.abs(sb))
 finish(out,'apertura-the-big-song')
