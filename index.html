@@ -83,7 +83,7 @@ var SRC=[
  {f:'s13', n:'tutti',                        x:50, y:122, ax:50, ay:145, v:0.50, r:9}
 ];
 /* il Layer 01: l'aria dello spazio, ovunque */
-var BED=[{f:'la',v:.26,pan:0,len:GIRO,at:0,tc:4},{f:'lb',v:.19,pan:.55,len:GIRO,at:GIRO,tc:9},{f:'lc',v:.14,pan:-.55,len:6*GIRO,at:2*GIRO,tc:9}];
+var BED=[{f:'la',v:.22,pan:0,len:GIRO,at:0,tc:4}];   /* la nota lunga: c'è sempre, ovunque, piano */
 var FAR=58, FLOOR=0.03, TAU=Math.PI*2;
 var cv=document.getElementById('c');
 var gate=document.getElementById('gate'), go=document.getElementById('go'), barI=document.querySelector('#bar i'), hint=document.getElementById('hint'), near=document.getElementById('near'), errEl=document.getElementById('err'), more=document.getElementById('more');
@@ -102,8 +102,7 @@ function reach(ax,ay,bx,by){ var best=1; for(var k=0;k<WALLS.length;k++){ var w=
 
 /* ---------- audio ---------- */
 function load(){
-  var layers=SRC.filter(function(s){return s.a;}), extra=SRC.filter(function(s){return !s.a;});
-  list=['la'].concat(layers.map(function(s){return s.a;}),['lb','lc'],layers.map(function(s){return s.f;}),extra.map(function(s){return s.f;}));
+  list=['la'].concat(SRC.map(function(s){return s.f;}));
   var AC=window.AudioContext||window.webkitAudioContext;
   if(!AC){ fail('Questo browser non riproduce l\'audio della prova.'); return; }
   ctx=new AC({latencyHint:'playback'});
@@ -160,52 +159,36 @@ function arrived(f){
     var t=Math.max(t0,ctx.currentTime+0.12), tin=Math.max(t,t0+b.at); n.start(t,PRE+((t-t0)%b.len)); g.gain.setValueAtTime(0,tin); g.gain.setTargetAtTime(b.v,tin,b.tc);
   });
   SRC.forEach(function(s){
-    if(s.a===f && !s.na && tB===null){
-      var n=ctx.createBufferSource(); n.buffer=bufs[f]; n.loop=true; n.loopStart=PRE; n.loopEnd=PRE+GIRO;
-      s.ga=ctx.createGain(); s.ga.gain.value=0; n.connect(s.ga); s.ga.connect(s.inp);
-      var t=Math.max(t0,ctx.currentTime+0.12); n.start(t,PRE+((t-t0)%GIRO)); s.ga.gain.setTargetAtTime(1,t,4.5); s.na=n; s.tin=t;
-    }
-    if(s.f===f && tB!==null) full(s);
+    if(s.f!==f||s.nb) return;
+    var n=ctx.createBufferSource(); n.buffer=bufs[f]; n.loop=true; n.loopStart=PRE; n.loopEnd=PRE+FULL;
+    s.gb=ctx.createGain(); s.gb.gain.value=0; n.connect(s.gb); s.gb.connect(s.inp);
+    var t=Math.max(t0,ctx.currentTime+0.12); n.start(t,PRE+((t-t0)%FULL)); s.gb.gain.setTargetAtTime(1,t,2.5); s.nb=n; s.tin=t;
   });
 }
-/* la parte piena: i cinque layer passano dal giro alla parte intera, gli altri sette entrano uno alla volta */
-function full(s){
-  if(s.nb||!bufs[s.f]) return;
-  var now=ctx.currentTime, t=Math.max(tB-0.45,now+0.12), off=t<tB?PRE-(tB-t):PRE+((t-tB)%FULL);
-  var n=ctx.createBufferSource(); n.buffer=bufs[s.f]; n.loop=true; n.loopStart=PRE; n.loopEnd=PRE+FULL;
-  s.gb=ctx.createGain(); s.gb.gain.value=0; n.connect(s.gb); s.gb.connect(s.inp); n.start(t,off); s.nb=n;
-  if(s.a){
-    var x0=Math.max(tB-0.4,t), x1=x0+1.6;
-    s.gb.gain.setValueAtTime(0,x0); s.gb.gain.linearRampToValueAtTime(1,x1);
-    if(s.na){ s.ga.gain.cancelScheduledValues(now); s.ga.gain.setValueAtTime(1,x0); s.ga.gain.linearRampToValueAtTime(0,x1); s.na.stop(x1+0.2); }
-    if(!s.tin) s.tin=x0;
-  } else {
-    var k=SRC.filter(function(q){return !q.a;}).indexOf(s);
-    s.tin=Math.max(tB+(k+1)*STEP,t); s.gb.gain.setValueAtTime(0,s.tin); s.gb.gain.setTargetAtTime(1,s.tin,8);
-  }
+function schedule(){}
+/* La regola, uguale in ogni luogo: al centro si sente tutto, ai bordi solo lo strumento che hai accanto.
+   c vale 1 al centro e 0 dove stanno gli strumenti; in mezzo si passa dall'uno all'altro. */
+var CTR={x:50,y:75}, SIG=13;
+function central(){
+  var dx=me.x-CTR.x, dy=me.y-CTR.y, d=Math.hypot(dx,dy); if(d<0.05||OUT.length<3) return 1;
+  var ux=dx/d, uy=dy/d, tb=1e9; for(var i=0;i<OUT.length;i++){ var a=OUT[i], b=OUT[(i+1)%OUT.length], sx=b[0]-a[0], sy=b[1]-a[1], den=ux*sy-uy*sx; if(Math.abs(den)<1e-9) continue; var t=((a[0]-CTR.x)*sy-(a[1]-CTR.y)*sx)/den, u=((a[0]-CTR.x)*uy-(a[1]-CTR.y)*ux)/den; if(t>0&&u>=0&&u<=1&&t<tb) tb=t; }
+  return 1-ss(0.28,0.74,d/Math.max(tb-INSET,1));
 }
-function schedule(){
-  if(!started||tB!==null) return; var now=ctx.currentTime;
-  if(now<t0+NGIRI*GIRO-1.5) return;
-  if(!SRC.every(function(s){ return !s.a||bufs[s.f]; })) return;
-  tB=Math.max(t0+NGIRI*GIRO, t0+Math.ceil((now+0.6-t0)/GIRO)*GIRO);
-  SRC.forEach(full);
-}
+var INSET=14, CNOW=1;
 /* quanto si sente ogni sorgente dal punto in cui sei; destra e sinistra rispetto a dove guardi */
 function hear(s){
-  var dx=s.x-me.x, dy=s.y-me.y, d=Math.hypot(dx,dy);
-  var k=1-ss(s.r,FAR,d); k=k*k;
-  var w=Math.min(3,crossings(me.x,me.y,s.x,s.y)), occ=Math.pow(0.36,w);      /* ogni muro in mezzo abbassa e scurisce */
-  return {d:d, k:k*occ, w:w, gain:s.v*(FLOOR+(1-FLOOR)*k)*occ, cut:420*Math.pow(18,Math.pow(k,0.7))*Math.pow(0.36,w)+180, pan:(d>0.01?(dx*-Math.sin(yaw)+dy*Math.cos(yaw))/d:0)*ss(1.5,9,d)*0.85, send:0.30+0.5*(1-k)+0.14*w};
+  var dx=s.x-me.x, dy=s.y-me.y, d=Math.hypot(dx,dy), w=Math.exp(-(d/SIG)*(d/SIG)), c=CNOW;
+  var k=c*0.6+(1-c)*w, open=Math.max(c,w);
+  return {d:d, k:k, w:0, gain:s.v*k, cut:480*Math.pow(19,Math.pow(open,0.7))+200, pan:(d>0.01?(dx*-Math.sin(yaw)+dy*Math.cos(yaw))/d:0)*ss(1.5,9,d)*0.85, send:0.24+0.4*(1-Math.max(c*0.6,w))};
 }
 function mix(now){
-  if(!started) return; var tc=now?0.01:0.55, t=ctx.currentTime;
+  if(!started) return; var tc=now?0.01:0.55, t=ctx.currentTime; CNOW=central();
   SRC.forEach(function(s){ var h=hear(s); s.k=h.k; s.d=h.d; s.w=h.w;
     s.g.gain.setTargetAtTime(h.gain,t,tc); s.lp.frequency.setTargetAtTime(Math.min(18000,h.cut),t,tc);
     if(s.pan) s.pan.pan.setTargetAtTime(h.pan,t,tc); s.send.gain.setTargetAtTime(h.send,t,tc);
   });
 }
-window.__sim={SRC:SRC,me:me,yaw:function(){return yaw;},skip:function(n){ NGIRI=n; },state:function(){ return {started:started,t:ctx?+(ctx.currentTime-t0).toFixed(1):0,tB:tB===null?null:+(tB-t0).toFixed(2),giro:+GIRO.toFixed(3),src:SRC.map(function(s){return [s.f,s.na?1:0,s.nb?1:0,s.tin?+(s.tin-t0).toFixed(1):null,+(s.env||0).toFixed(3),s.gb?+s.gb.gain.value.toFixed(2):null];})}; }};
+window.__sim={SRC:SRC,me:me,yaw:function(){return yaw;},skip:function(){}, central:function(){ return +central().toFixed(2); },state:function(){ return {started:started,t:ctx?+(ctx.currentTime-t0).toFixed(1):0,tB:tB===null?null:+(tB-t0).toFixed(2),giro:+GIRO.toFixed(3),src:SRC.map(function(s){return [s.f,s.na?1:0,s.nb?1:0,s.tin?+(s.tin-t0).toFixed(1):null,+(s.env||0).toFixed(3),s.gb?+s.gb.gain.value.toFixed(2):null];})}; }};
 
 /* ---------- la scena: luoghi diversi, tutti come plastici in assonometria a colori piatti ---------- */
 var W3=function(x){ return x-GW/2; }, Z3=function(y){ return y-GH/2; };
@@ -230,13 +213,11 @@ function polyDist(pg,x,y){ var d=1e9; for(var i=0;i<pg.length;i++){ var q=pg[(i+
 /* ---------- i luoghi ---------- */
 var rr=rnd(21);
 var PLACES=[];
-/* museo: pianta irregolare, muri che attutiscono */
+/* museo: un unico spazio aperto; qua e là pareti libere, ognuna con un quadro */
 (function(){
-  var out=[[10,150],[90,150],[100,120],[100,40],[84,0],[22,0],[0,30],[0,118]], w=edgesOf(out,[[34,46]]);
-  [[30,150,36,104,[[17,26]]],[0,112,36,104,[[13,22]]],[70,150,64,108,[[15,24]]],[64,108,100,116,[[14,23]]],[36,104,32,86,[[5,14]]],[32,86,33,68],[33,68,39,52,[[4,13]]],[39,52,48,40],[64,108,60,90,[[5,14]]],[60,90,61,74],[61,74,66,60,[[3,12]]],[66,60,74,48],[0,74,33,68,[[12,21]]],[0,30,48,40,[[22,31]]],[61,74,100,80,[[16,25]]],[74,48,100,40,[[8,17]]]].forEach(function(a){ w=w.concat(cut(a[0],a[1],a[2],a[3],a[4])); });
-  PLACES.push({name:'museo', out:out, floor:STONE, walls:w, hedges:[], strips:[], water:[], trees:[], cols:[], solid:[], start:[50,143],
-   zones:[[[[10,150],[30,150],[36,104],[0,112],[0,118]],0xeadfc9],[[[70,150],[90,150],[100,120],[100,116],[64,108]],0xdde4e6],[[[0,112],[36,104],[32,86],[33,68],[0,74]],0xe4e8da],[[[0,74],[33,68],[39,52],[48,40],[0,30]],0xefe1da],[[[64,108],[100,116],[100,80],[61,74],[60,90]],0xefe1da],[[[61,74],[100,80],[100,40],[74,48],[66,60]],0xe4e8da],[[[0,30],[22,0],[84,0],[100,40],[74,48],[48,40]],0xeadfc9]],
-   src:{b4:[16,129],b6:[84,129],b5:[82,95],b3:[15,92],b2:[49,94],archi:[17,52],bass:[49,60],vno:[86,60],ww:[22,17],coro:[52,15],s14:[82,21],s13:[50,122]}});
+  var out=[[10,150],[90,150],[100,120],[100,40],[84,0],[22,0],[0,30],[0,118]];
+  var parts=[[31,112,12,10,0xd9c7a3],[69,114,12,-12,0xa9bcc4],[21,84,11,80,0xb9c4a6],[79,82,11,95,0xdcb9ad],[37,57,12,-35,0x77736d],[65,53,12,30,0xd9c7a3],[50,33,13,0,0xa9bcc4]];
+  PLACES.push({name:'museo', out:out, floor:STONE, walls:edgesOf(out,[[34,46]]), hedges:[], strips:[], water:[], trees:[], cols:[], solid:[], zones:[], parts:parts, start:[50,143]});
 })();
 /* giardino all'italiana: siepi basse, quattro aiuole, la vasca al centro, cipressi ai lati */
 (function(){
@@ -246,19 +227,17 @@ var PLACES=[];
   [[14,138],[86,138],[36,8],[64,8]].forEach(function(t){ trees.push([t[0],t[1],3.2,'r']); });
   PLACES.push({name:'giardino', out:out, floor:LAWN, walls:[], hedges:h, water:[circleP(50,70,10,48)], trees:trees, cols:[], solid:beds, start:[50,144],
    strips:[[[[50,150],[50,0]],6,GRAVEL],[[[0,70],[100,70]],5,GRAVEL],[circleP(50,70,15.5,48).concat([[65.5,70]]),5,GRAVEL]],
-   zones:beds.map(function(b){ return [b,0xe4deea]; }),
-   src:{coro:[50,70],b2:[50,98],bass:[50,46],ww:[50,12],b3:[22,70],b5:[78,70],b4:[24,120],b6:[76,120],archi:[24,20],vno:[76,20],s14:[74,44],s13:[50,128]}});
+   zones:beds.map(function(b){ return [b,0xe4deea]; })});
 })();
 /* parco: contorno morbido, sentieri che girano, un lago, alberi a gruppi, un chiosco */
 (function(){
   var out=smooth([[20,146],[60,150],[92,134],[100,96],[94,52],[100,20],[70,2],[34,6],[8,24],[0,62],[6,104],[2,130]],true,6);
   var lake=smooth([[60,96],[72,90],[86,96],[90,108],[80,118],[66,116],[58,108]],true,6);
   var p1=smooth([[40,150],[44,122],[34,98],[40,72],[58,56],[62,32],[52,6]],false,10), p2=smooth([[40,72],[24,62],[12,40]],false,10), p3=smooth([[58,56],[80,62],[94,84]],false,10);
-  var src={s13:[46,128],b4:[18,106],b6:[73,104],b2:[30,84],b3:[14,66],b5:[84,72],bass:[46,40],archi:[13,36],vno:[84,30],ww:[36,16],coro:[66,14],s14:[92,98]};
   var trees=[], centers=[[14,124,6],[22,24,7],[88,44,6],[24,90,3],[70,74,4],[76,132,5],[50,22,3],[6,84,3],[60,126,3]];
-  centers.forEach(function(c){ for(var i=0;i<c[2];i++){ var a=rr()*TAU, d=3+rr()*8, x=c[0]+Math.cos(a)*d, y=c[1]+Math.sin(a)*d, ok=inPoly(out,x,y)&&polyDist(out,x,y)>3&&!inPoly(lake,x,y)&&polyDist(lake,x,y)>3; [p1,p2,p3].forEach(function(p){ for(var k=0;k<p.length;k++) if(Math.hypot(p[k][0]-x,p[k][1]-y)<4.5) ok=false; }); Object.keys(src).forEach(function(f){ if(Math.hypot(src[f][0]-x,src[f][1]-y)<6) ok=false; }); trees.forEach(function(t){ if(Math.hypot(t[0]-x,t[1]-y)<4) ok=false; }); if(ok) trees.push([x,y,2.4+rr()*1.8,'r']); } });
+  centers.forEach(function(c){ for(var i=0;i<c[2];i++){ var a=rr()*TAU, d=3+rr()*8, x=c[0]+Math.cos(a)*d, y=c[1]+Math.sin(a)*d, ok=inPoly(out,x,y)&&polyDist(out,x,y)>3&&!inPoly(lake,x,y)&&polyDist(lake,x,y)>3; [p1,p2,p3].forEach(function(p){ for(var k=0;k<p.length;k++) if(Math.hypot(p[k][0]-x,p[k][1]-y)<4.5) ok=false; }); trees.forEach(function(t){ if(Math.hypot(t[0]-x,t[1]-y)<4) ok=false; }); if(ok) trees.push([x,y,2.4+rr()*1.8,'r']); } });
   PLACES.push({name:'parco', out:out, floor:LAWN, walls:[], hedges:[], water:[lake], trees:trees, cols:circleP(46,40,7.6,8), solid:[], start:[41,143], border:true,
-   strips:[[p1,4.5,GRAVEL],[p2,4,GRAVEL],[p3,4,GRAVEL]], zones:[[circleP(46,40,8.8,8),STONE]], src:src});
+   strips:[[p1,4.5,GRAVEL],[p2,4,GRAVEL],[p3,4,GRAVEL]], zones:[[circleP(46,40,8.8,8),STONE]]});
 })();
 /* chiostro: un portico tutto intorno, il cortile con il pozzo al centro */
 (function(){
@@ -266,11 +245,12 @@ var PLACES=[];
   for(i=0;i<=8;i++){ cols.push([24+i*6.5,40]); cols.push([24+i*6.5,110]); } for(i=1;i<=9;i++){ cols.push([24,40+i*7]); cols.push([76,40+i*7]); }
   PLACES.push({name:'chiostro', out:out, floor:STONE, walls:edgesOf(out,[[36,48]]), hedges:[], water:[circleP(50,75,4,28)], cols:cols, solid:[], start:[50,121],
    trees:[[40,63,2.2,'c'],[60,63,2.2,'c'],[40,87,2.2,'c'],[60,87,2.2,'c']],
-   zones:[[rectP(24,40,52,70),LAWN]], strips:[[[[50,40],[50,110]],5,GRAVEL],[[[24,75],[76,75]],5,GRAVEL],[circleP(50,75,8,36).concat([[58,75]]),3.5,GRAVEL]],
-   src:{s13:[50,75],b4:[16,104],b6:[84,104],b3:[16,75],b5:[84,75],archi:[16,46],vno:[84,46],coro:[50,32],b2:[33,97],bass:[67,97],ww:[33,53],s14:[67,53]}});
+   zones:[[rectP(24,40,52,70),LAWN]], strips:[[[[50,40],[50,110]],5,GRAVEL],[[[24,75],[76,75]],5,GRAVEL],[circleP(50,75,8,36).concat([[58,75]]),3.5,GRAVEL]]});
 })();
 
 /* ---------- costruire un luogo ---------- */
+/* l'ordine degli strumenti lungo il bordo: famiglie alternate, così nessun lato è solo archi */
+var ORDER=['b2','ww','b4','coro','b6','bass','b3','vno','b5','s14','archi','s13'];
 var PL=null, SLAB=[], blocked=new Uint8Array(GW*GH), RAD=1.2;
 function toShape(pg){ var sh=new THREE.Shape(); pg.forEach(function(p,k){ if(k) sh.lineTo(W3(p[0]),-Z3(p[1])); else sh.moveTo(W3(p[0]),-Z3(p[1])); }); return sh; }
 function flat(pg,color,y){ var m=new THREE.Mesh(new THREE.ShapeGeometry(toShape(pg)),new THREE.MeshBasicMaterial({color:color})); m.rotation.x=-Math.PI/2; m.position.y=y; world.add(m); return m; }
@@ -296,6 +276,10 @@ function setPlace(n){
   PL.strips.forEach(function(s){ strip(s[0],s[1],s[2],0.03); });
   PL.water.forEach(function(w){ flat(w,WATER,0.04); outline(w,0.05,0.7); });
   raise(PL.walls,4.4,TH,0xffffff,0.8); raise(PL.hedges,1.5,1.1,HEDGE,0.7);
+  var psegs=(PL.parts||[]).map(function(q){ var a=q[3]*Math.PI/180, hx=Math.cos(a)*q[2]/2, hy=Math.sin(a)*q[2]/2; return [q[0]-hx,q[1]-hy,q[0]+hx,q[1]+hy]; });
+  raise(psegs,3.6,0.5,0xffffff,0.8);
+  (PL.parts||[]).forEach(function(q){ var m=new THREE.Mesh(boxGeo,new THREE.MeshBasicMaterial({color:q[4]})); m.position.set(W3(q[0]),2.0,Z3(q[1])); m.rotation.y=-q[3]*Math.PI/180; m.scale.set(q[2]*0.55,1.7,0.62); world.add(m); });
+  CTR.x=cx; CTR.y=cy;
   var trunkGeo=new THREE.CylinderGeometry(0.16,0.2,1,6), ballGeo2=new THREE.SphereGeometry(1,20,14), coneGeo=new THREE.ConeGeometry(1,1,14), colGeo=new THREE.CylinderGeometry(0.45,0.45,1,14);
   var rnds=PL.trees.filter(function(t){ return t[3]==='r'; }), cyps=PL.trees.filter(function(t){ return t[3]==='c'; });
   inked(trunkGeo,rnds,0x6f655a,function(t,e){ M.compose(P.set(W3(t[0]),1.2,Z3(t[1])),Q.identity(),SV.set(1+e*3,2.4,1+e*3)); });
@@ -306,13 +290,21 @@ function setPlace(n){
   for(var y=0;y<GH;y++) for(var x=0;x<GW;x++){ var px=x+0.5, py=y+0.5, b=!inPoly(OUT,px,py)||(PL.border&&polyDist(OUT,px,py)<RAD), k;
     for(k=0;!b&&k<PL.walls.length;k++) if(segDist(PL.walls[k],px,py)<RAD+TH/2+0.25) b=true;
     for(k=0;!b&&k<PL.hedges.length;k++) if(segDist(PL.hedges[k],px,py)<RAD+0.75) b=true;
+    for(k=0;!b&&k<psegs.length;k++) if(segDist(psegs[k],px,py)<RAD+0.5) b=true;
     for(k=0;!b&&k<PL.water.length;k++) if(inPoly(PL.water[k],px,py)||polyDist(PL.water[k],px,py)<RAD*0.8) b=true;
     for(k=0;!b&&k<PL.solid.length;k++) if(inPoly(PL.solid[k],px,py)) b=true;
     for(k=0;!b&&k<PL.trees.length;k++) if(Math.hypot(PL.trees[k][0]-px,PL.trees[k][1]-py)<(PL.trees[k][3]==='c'?PL.trees[k][2]:0.4)+RAD) b=true;
     for(k=0;!b&&k<PL.cols.length;k++) if(Math.hypot(PL.cols[k][0]-px,PL.cols[k][1]-py)<0.5+RAD) b=true;
-    for(k=0;!b&&k<SRC.length;k++){ var q=PL.src[SRC[k].f]; if(Math.hypot(q[0]-px,q[1]-py)<1.7) b=true; }
     blocked[y*GW+x]=b?1:0; }
-  SRC.forEach(function(s){ var q=PL.src[s.f]; s.x=q[0]; s.y=q[1]; if(s.grp) s.grp.position.set(W3(s.x),0,Z3(s.y)); });
+  /* i dodici strumenti: lungo il bordo, a distanze uguali, un po' dentro; poi sul primo punto libero lì vicino */
+  var per=0, lens=OUT.map(function(p,i){ var q=OUT[(i+1)%OUT.length], l=Math.hypot(q[0]-p[0],q[1]-p[1]); per+=l; return l; }), stepL=per/SRC.length, at0=lens[0]/2+stepL/2;
+  ORDER.forEach(function(f,i){ var d=(at0+i*stepL)%per, e=0; while(d>lens[e]){ d-=lens[e]; e=(e+1)%OUT.length; } var a=OUT[e], b2=OUT[(e+1)%OUT.length], bx=a[0]+(b2[0]-a[0])*d/lens[e], by=a[1]+(b2[1]-a[1])*d/lens[e], vx=cx-bx, vy=cy-by, vl=Math.hypot(vx,vy);
+    var q=freeNear(bx+vx/vl*INSET,by+vy/vl*INSET)||[Math.floor(bx),Math.floor(by)], sObj=SRC.filter(function(z){ return z.f===f; })[0]; sObj.x=q[0]+0.5; sObj.y=q[1]+0.5; if(sObj.grp) sObj.grp.position.set(W3(sObj.x),0,Z3(sObj.y)); });
+  for(y=0;y<GH;y++) for(x=0;x<GW;x++) for(k=0;k<SRC.length;k++) if(Math.hypot(SRC[k].x-x-0.5,SRC[k].y-y-0.5)<1.7) blocked[y*GW+x]=1;
+  /* il cerchio del centro: dentro si sente tutto */
+  var rmin=1e9; OUT.forEach(function(p,i){ var q=OUT[(i+1)%OUT.length]; rmin=Math.min(rmin,segDist([p[0],p[1],q[0],q[1]],cx,cy)); });
+  var ring=circleP(cx,cy,Math.max(6,(rmin-INSET)*0.3),72), ra=[]; ring.forEach(function(p,i){ if(i%2===0){ var q=ring[i+1]; ra.push(W3(p[0]),0.06,Z3(p[1]),W3(q[0]),0.06,Z3(q[1])); } });
+  var rgG=new THREE.BufferGeometry(); rgG.setAttribute('position',new THREE.Float32BufferAttribute(ra,3)); var rl=new THREE.LineSegments(rgG,new THREE.LineBasicMaterial({color:ACC,transparent:true,opacity:0.7,depthTest:false})); rl.renderOrder=1; world.add(rl);
   var st=freeNear(PL.start[0],PL.start[1]); me.x=st?st[0]+0.5:PL.start[0]; me.y=st?st[1]+0.5:PL.start[1]; pathPts=null; trN=0; trLast=null; trail.count=0; plan.visible=false;
   [].forEach.call(document.querySelectorAll('#places button'),function(b){ b.setAttribute('aria-pressed',String(+b.dataset.p===n)); });
   fit(); if(started) mix(true);
