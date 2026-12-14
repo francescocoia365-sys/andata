@@ -6,6 +6,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#efece6">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="the big song">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 @font-face{font-family:"Unbounded";src:url(fonts/unbounded.woff2) format("woff2");font-weight:200 900;font-style:normal;font-display:swap}
 :root{--sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Helvetica,Arial,sans-serif;--txt:#1c1c1a;--halo:rgba(255,255,255,.7);--plate:rgba(255,255,255,.62);--ink:23,51,47;--sky:linear-gradient(180deg,#7fa9c4 0%,#a9c6cf 34%,#e9d3b4 62%,#f3d2aa 100%);--font:"Unbounded",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Helvetica,Arial,sans-serif}
@@ -52,6 +58,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 #snd:focus-visible{outline:1px solid var(--txt);outline-offset:3px}
 @keyframes need{50%{transform:scale(1.06)}}
 @media (prefers-reduced-motion:reduce){#snd.need{animation:none}}
+#gate p#off{margin:18px 0 0;font-size:12px;color:rgba(242,239,232,.72);opacity:0;transition:opacity 1.2s}
+#gate p#off.on{opacity:1}
 #err{color:#e6a595;font-size:13px;max-width:280px;display:none}
 </style>
 </head>
@@ -68,6 +76,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <p>Metti le cuffie, poi premi Entra.</p>
   <button id="go" type="button" disabled>Carico i suoni</button>
   <div id="bar"><i></i></div>
+  <p id="off" aria-live="polite">pronta anche senza rete</p>
   <p id="err"></p>
 </div>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
@@ -486,6 +495,10 @@ go.addEventListener('click',enter);
 window.addEventListener('keydown',function(e){ if(!started && (e.key==='Enter'||e.key===' ')){ e.preventDefault(); enter(); } });
 document.addEventListener('visibilitychange',function(){ if(!ctx||!started) return; if(document.hidden){ ctx.suspend&&ctx.suspend(); keep&&keep.pause(); } else { var p=ctx.resume&&ctx.resume(); p&&p.catch&&p.catch(function(){}); setTimeout(sndState,600); } });
 window.__sim.place=setPlace; window.__sim.audio=function(){ return ctx; }; window.__sim.route=function(x,y){ var p=route(x,y); return p?p.length:null; }; window.__sim.reach=function(){ return SRC.map(function(s){ var p=route(s.x+2.5,s.y+2.5)||route(s.x-2.5,s.y-2.5); return [s.f,p?1:0]; }); };
+/* senza rete: sw.js salva tutto alla prima apertura; quando ha finito, sotto il pulsante compare "pronta anche senza rete" */
+if('serviceWorker' in navigator){ navigator.serviceWorker.addEventListener('message',function(e){ if(e.data&&e.data.tutti&&e.data.salvati>=e.data.tutti) document.getElementById('off').classList.add('on'); });
+  navigator.serviceWorker.register('sw.js').catch(function(){});
+  var askN=0, ask=setInterval(function(){ var c=navigator.serviceWorker.controller; if(c) c.postMessage('pronta?'); if(++askN>120||document.getElementById('off').classList.contains('on')) clearInterval(ask); },1500); }
 window.addEventListener('resize',fit); setPlace(0); requestAnimationFrame(frame); load();
 </script>
 </body>
