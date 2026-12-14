@@ -44,7 +44,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 #places button:focus-visible{outline:1px solid var(--txt)}
 .vig{position:fixed;inset:0;pointer-events:none;z-index:2;background:radial-gradient(ellipse at 50% 55%,rgba(0,0,0,0) 55%,rgba(20,16,12,.2) 100%)}
 #snd{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));appearance:none;border:0;background:var(--plate);color:var(--txt);font-family:var(--sans);font-size:14px;padding:11px 16px;min-height:44px;border-radius:999px;cursor:pointer;z-index:4;opacity:0;pointer-events:none;transition:opacity 1.2s,background .3s,color .3s;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;align-items:center;gap:8px}
-#snd.on{opacity:.62;pointer-events:auto}
+#snd.on{opacity:1;pointer-events:auto}
+#snd.on.gone{opacity:0;pointer-events:none}
 #snd i{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.75}
 #snd.need{opacity:1;background:#c8432b;color:#fff;animation:need 1.6s ease-in-out infinite}
 #snd.need i{display:none}
@@ -156,7 +157,20 @@ function wake(){
   var p=null; try{ if(ctx.state!=='running'&&ctx.resume) p=ctx.resume(); }catch(e){}
   return Promise.resolve(p).catch(function(){}).then(sndState);
 }
-function sndState(){ if(!started) return; var ok=ctx&&ctx.state==='running'; snd.classList.add('on'); snd.classList.toggle('need',!ok); }
+/* il tasto se ne va solo se è stato premuto e se, da quel momento, per dieci secondi di fila l'audio gira davvero:
+   contesto acceso, orologio audio che avanza e segnale misurato sull'uscita. Se l'audio si ferma torna rosso e va premuto di nuovo. */
+var sndPressed=false, sndGood=0, sndHeard=false, sndClock=-1, outAn=null, outBuf=null;
+function sndState(){ if(!started) return; var ok=ctx&&ctx.state==='running'; snd.classList.add('on'); snd.classList.toggle('need',!ok); if(!ok){ sndPressed=false; sndGood=0; sndHeard=false; snd.classList.remove('gone'); } }
+function sndWatch(){
+  if(!started||!ctx) return;
+  var run=ctx.state==='running', t=ctx.currentTime, ticking=run&&t>sndClock+0.2; sndClock=t;
+  if(run&&outAn){ outAn.getFloatTimeDomainData(outBuf); var a=0; for(var i=0;i<outBuf.length;i++) a=Math.max(a,Math.abs(outBuf[i])); if(a>0.0005) sndHeard=true; }
+  if(!ticking){ sndGood=0; sndHeard=false; if(!run||sndPressed===false) sndState(); if(run){ snd.classList.add('need'); sndPressed=false; snd.classList.remove('gone'); } return; }
+  if(snd.classList.contains('need')&&run) snd.classList.remove('need');
+  if(!sndPressed){ sndGood=0; return; }
+  sndGood+=0.5; if(sndGood>=10&&sndHeard) snd.classList.add('gone');
+}
+setInterval(sndWatch,500);
 function loadNote(){ if(done>=list.length){ more.style.opacity=0; } else if(started){ more.textContent='arrivano i suoni: '+done+' di '+list.length; more.style.opacity=1; } }
 function fail(m){ errEl.textContent=m; errEl.style.display='block'; go.textContent='Errore'; }
 function impulse(sec,decay){
@@ -169,7 +183,7 @@ function start(){
   if(started) return; started=true;
   master=ctx.createGain(); master.gain.value=0;
   var comp=ctx.createDynamicsCompressor(); comp.threshold.value=-9; comp.knee.value=12; comp.ratio.value=3; comp.attack.value=0.02; comp.release.value=0.35;
-  var soft=ctx.createBiquadFilter(); soft.type='lowpass'; soft.frequency.value=650; soft.Q.value=0.4; master.connect(soft); soft.connect(comp); comp.connect(ctx.destination);
+  var soft=ctx.createBiquadFilter(); soft.type='lowpass'; soft.frequency.value=650; soft.Q.value=0.4; master.connect(soft); soft.connect(comp); comp.connect(ctx.destination); outAn=ctx.createAnalyser(); outAn.fftSize=1024; outBuf=new Float32Array(1024); comp.connect(outAn);
   var verb=ctx.createConvolver(); verb.buffer=impulse(6.0,2.2); verbIn=ctx.createGain();
   var vout=ctx.createGain(); vout.gain.value=0.95; verbIn.connect(verb); verb.connect(vout); vout.connect(master);
   /* the big song: prima un solo suono, senza attacco, che diventa un accordo. Resta finché non ti muovi:
@@ -465,7 +479,7 @@ function enter(){
     setTimeout(function(){ if(moved<1) hint.classList.add('on'); },1800); setTimeout(sndState,1500); };
   wake().then(open); setTimeout(open,900);
 }
-snd.addEventListener('click',function(e){ e.stopPropagation(); wake(); snd.blur(); });
+snd.addEventListener('click',function(e){ e.stopPropagation(); sndPressed=true; sndGood=0; sndHeard=false; wake(); snd.blur(); });
 /* dopo una telefonata, Siri o il blocco dello schermo iPhone ferma l'audio ('interrupted'): il primo tocco lo riaccende */
 ['pointerdown','touchend','keydown'].forEach(function(ev){ window.addEventListener(ev,function(){ if(started&&ctx&&ctx.state!=='running') wake(); },true); });
 go.addEventListener('click',enter);
