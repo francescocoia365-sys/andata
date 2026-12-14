@@ -43,6 +43,14 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 #places button[aria-pressed="true"]{opacity:1;background:#fff}
 #places button:focus-visible{outline:1px solid var(--txt)}
 .vig{position:fixed;inset:0;pointer-events:none;z-index:2;background:radial-gradient(ellipse at 50% 55%,rgba(0,0,0,0) 55%,rgba(20,16,12,.2) 100%)}
+#snd{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));appearance:none;border:0;background:var(--plate);color:var(--txt);font-family:var(--sans);font-size:14px;padding:11px 16px;min-height:44px;border-radius:999px;cursor:pointer;z-index:4;opacity:0;pointer-events:none;transition:opacity 1.2s,background .3s,color .3s;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;align-items:center;gap:8px}
+#snd.on{opacity:.62;pointer-events:auto}
+#snd i{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.75}
+#snd.need{opacity:1;background:#c8432b;color:#fff;animation:need 1.6s ease-in-out infinite}
+#snd.need i{display:none}
+#snd:focus-visible{outline:1px solid var(--txt);outline-offset:3px}
+@keyframes need{50%{transform:scale(1.06)}}
+@media (prefers-reduced-motion:reduce){#snd.need{animation:none}}
 #err{color:#e6a595;font-size:13px;max-width:280px;display:none}
 </style>
 </head>
@@ -52,6 +60,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 <div id="hint"></div>
 <div id="more" aria-live="polite"></div>
 <div id="places" role="group" aria-label="Luogo"></div>
+<button id="snd" type="button" aria-label="sound on: tocca se non senti niente"><i></i>sound on</button>
 <div id="gate">
   <h1>the big song</h1>
   <p class="sub">l'installazione</p>
@@ -89,7 +98,7 @@ var SRC=[
 var BED=[{f:'la',v:.22,pan:0,len:GIRO,at:0,tc:7}];   /* la nota lunga: c'è sempre, ovunque, piano */
 var FAR=58, FLOOR=0.03, TAU=Math.PI*2;
 var cv=document.getElementById('c');
-var gate=document.getElementById('gate'), go=document.getElementById('go'), barI=document.querySelector('#bar i'), hint=document.getElementById('hint'), near=document.getElementById('near'), errEl=document.getElementById('err'), more=document.getElementById('more');
+var gate=document.getElementById('gate'), go=document.getElementById('go'), barI=document.querySelector('#bar i'), hint=document.getElementById('hint'), near=document.getElementById('near'), errEl=document.getElementById('err'), more=document.getElementById('more'), snd=document.getElementById('snd');
 var me={x:START.x,y:START.y}, yaw=-Math.PI*0.75, moved=0;   /* visto dall'alto: la destra è la destra dello schermo */
 var MINOPEN=4.5, MAXOPEN=6.2, OPEN=30, tA=0, openG=null, softF=null;   /* il suono d'apertura dura undici secondi in tutto; il brano comincia ad aprirsi a 6,2 s, mentre il suono esce (a 4,5 s se ti sei già mosso); poi 30 s per schiarirsi */
 var ctx=null, bufs={}, started=false, t0=0, tB=null, list=[], done=0, FIRST=1;
@@ -109,7 +118,7 @@ function load(){
   list=['apertura','la'].concat(SRC.map(function(s){return s.f;}));
   var AC=window.AudioContext||window.webkitAudioContext;
   if(!AC){ fail('Questo browser non riproduce l\'audio della prova.'); return; }
-  ctx=new AC({latencyHint:'playback'});
+  sessionPlayback(); ctx=new AC({latencyHint:'playback'}); ctx.addEventListener('statechange',sndState);
   function get(f,n){
     return fetch('stems/'+f+'.mp4?v=18'+(n?'&r='+n+'-'+Date.now():''),n?{cache:'reload'}:undefined)
       .then(function(r){ if(!r.ok) throw new Error('risposta '+r.status); return r.arrayBuffer(); })
@@ -126,6 +135,28 @@ function load(){
   load.missing=function(){ return missing.length+queue.length; };
   return one(list[0]).then(rest,function(e){ fail('Non riesco a caricare i suoni ('+(e&&e.message||e)+'). Ricarica la pagina.'); }).then(function(){ if(missing.length) more.textContent='non sono arrivati '+missing.length+' suoni: ricarica la pagina'; });
 }
+/* iPhone: l'audio parte solo dentro un tocco, e col tasto laterale su "silenzioso" il Web Audio resta muto a meno di dichiarare
+   che la pagina suona musica (audioSession 'playback'; dove non basta, un <audio> muto in loop porta la pagina nella stessa categoria).
+   wake() va chiamata sempre in modo sincrono dentro un tocco o un tasto. */
+var IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1), keep=null;
+function sessionPlayback(){ try{ if(navigator.audioSession&&navigator.audioSession.type!=='playback') navigator.audioSession.type='playback'; }catch(e){} }
+function silentLoop(){
+  if(!IOS) return;
+  try{
+    if(!keep){ var n=4410, ab=new ArrayBuffer(44+n*2), v=new DataView(ab), w=function(o,t){ for(var i=0;i<t.length;i++) v.setUint8(o+i,t.charCodeAt(i)); };
+      w(0,'RIFF'); v.setUint32(4,36+n*2,true); w(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,44100,true); v.setUint32(28,88200,true); v.setUint16(32,2,true); v.setUint16(34,16,true); w(36,'data'); v.setUint32(40,n*2,true);
+      keep=document.createElement('audio'); keep.setAttribute('playsinline',''); keep.setAttribute('x-webkit-airplay','deny'); keep.loop=true; keep.preload='auto'; keep.src=URL.createObjectURL(new Blob([ab],{type:'audio/wav'})); }
+    if(keep.paused){ var p=keep.play(); if(p&&p.catch) p.catch(function(){}); }
+  }catch(e){}
+}
+function wake(){
+  if(!ctx) return Promise.resolve();
+  sessionPlayback(); silentLoop();
+  try{ var s=ctx.createBufferSource(); s.buffer=ctx.createBuffer(1,1,ctx.sampleRate); s.connect(ctx.destination); s.start(0); }catch(e){}
+  var p=null; try{ if(ctx.state!=='running'&&ctx.resume) p=ctx.resume(); }catch(e){}
+  return Promise.resolve(p).catch(function(){}).then(sndState);
+}
+function sndState(){ if(!started) return; var ok=ctx&&ctx.state==='running'; snd.classList.add('on'); snd.classList.toggle('need',!ok); }
 function loadNote(){ if(done>=list.length){ more.style.opacity=0; } else if(started){ more.textContent='arrivano i suoni: '+done+' di '+list.length; more.style.opacity=1; } }
 function fail(m){ errEl.textContent=m; errEl.style.display='block'; go.textContent='Errore'; }
 function impulse(sec,decay){
@@ -427,16 +458,20 @@ var placesEl=document.getElementById('places');
 PLACES.forEach(function(p,i){ var b=document.createElement('button'); b.type='button'; b.dataset.p=i; b.textContent=p.name; b.setAttribute('aria-pressed','false'); placesEl.appendChild(b); });
 placesEl.addEventListener('click',function(e){ var b=e.target.closest('button'); if(b){ setPlace(+b.dataset.p); b.blur(); } });
 function enter(){
-  if(go.disabled||started) return;
-  var p=ctx.resume?ctx.resume():Promise.resolve();
-  Promise.resolve(p).catch(function(){}).then(function(){ start(); loadNote(); gate.classList.add('off'); go.blur(); placesEl.classList.add('on');
+  if(go.disabled||started||enter.busy) return; enter.busy=true;
+  /* si entra appena l'audio risponde; se su iPhone la risposta non arriva si entra lo stesso, e "sound on" resta acceso finché non suona */
+  var inside=false, open=function(){ if(inside) return; inside=true; start(); sndState(); loadNote(); gate.classList.add('off'); go.blur(); placesEl.classList.add('on');
     hint.innerHTML=touch?'Tocca dove vuoi andare':'<span class="keys" aria-hidden="true"><i>↑</i><i>←</i><i>↓</i><i>→</i></span><span>Usa le frecce, o clicca dove vuoi andare</span>';
-    setTimeout(function(){ if(moved<1) hint.classList.add('on'); },1800); });
+    setTimeout(function(){ if(moved<1) hint.classList.add('on'); },1800); setTimeout(sndState,1500); };
+  wake().then(open); setTimeout(open,900);
 }
+snd.addEventListener('click',function(e){ e.stopPropagation(); wake(); snd.blur(); });
+/* dopo una telefonata, Siri o il blocco dello schermo iPhone ferma l'audio ('interrupted'): il primo tocco lo riaccende */
+['pointerdown','touchend','keydown'].forEach(function(ev){ window.addEventListener(ev,function(){ if(started&&ctx&&ctx.state!=='running') wake(); },true); });
 go.addEventListener('click',enter);
 window.addEventListener('keydown',function(e){ if(!started && (e.key==='Enter'||e.key===' ')){ e.preventDefault(); enter(); } });
-document.addEventListener('visibilitychange',function(){ if(!ctx||!started) return; if(document.hidden) ctx.suspend&&ctx.suspend(); else ctx.resume&&ctx.resume(); });
-window.__sim.place=setPlace; window.__sim.route=function(x,y){ var p=route(x,y); return p?p.length:null; }; window.__sim.reach=function(){ return SRC.map(function(s){ var p=route(s.x+2.5,s.y+2.5)||route(s.x-2.5,s.y-2.5); return [s.f,p?1:0]; }); };
+document.addEventListener('visibilitychange',function(){ if(!ctx||!started) return; if(document.hidden){ ctx.suspend&&ctx.suspend(); keep&&keep.pause(); } else { var p=ctx.resume&&ctx.resume(); p&&p.catch&&p.catch(function(){}); setTimeout(sndState,600); } });
+window.__sim.place=setPlace; window.__sim.audio=function(){ return ctx; }; window.__sim.route=function(x,y){ var p=route(x,y); return p?p.length:null; }; window.__sim.reach=function(){ return SRC.map(function(s){ var p=route(s.x+2.5,s.y+2.5)||route(s.x-2.5,s.y-2.5); return [s.f,p?1:0]; }); };
 window.addEventListener('resize',fit); setPlace(0); requestAnimationFrame(frame); load();
 </script>
 </body>
